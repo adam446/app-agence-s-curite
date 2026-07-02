@@ -35,7 +35,16 @@ const includeShiftDetails = {
   tasks: {
     include: {
       assignedTo: { select: { id: true, name: true, email: true, role: true } },
-      createdBy: { select: { id: true, name: true, email: true, role: true } }
+      createdBy: { select: { id: true, name: true, email: true, role: true } },
+      planSchedule: {
+        select: {
+          title: true,
+          everyMinutes: true,
+          startOffsetMinutes: true,
+          endOffsetMinutes: true,
+          defaultAssigneeRole: true
+        }
+      }
     },
     orderBy: { createdAt: "asc" as const }
   },
@@ -555,6 +564,9 @@ shiftsRouter.patch("/shift-tasks/:id", async (req, res, next) => {
     } else if (!manager) {
       return res.status(403).json({ message: "Une action de tâche est requise" });
     }
+    if (!input.action && task.startedAt) {
+      return res.status(409).json({ message: "Une tâche commencée ne peut plus être modifiée" });
+    }
     if (input.action === "ACCEPT" && task.acceptedAt) return res.status(400).json({ message: "Cette tâche est déjà acceptée" });
     if (input.action === "START" && (!task.acceptedAt || task.finishedAt || (task.status !== "TODO" && task.status !== "BLOCKED"))) return res.status(400).json({ message: "La tâche doit être acceptée ou suspendue avant de commencer" });
     if (input.action === "FINISH" && (!task.startedAt || task.finishedAt || task.status !== "IN_PROGRESS")) return res.status(400).json({ message: "La tâche doit être en cours avant d’être terminée" });
@@ -572,8 +584,28 @@ shiftsRouter.patch("/shift-tasks/:id", async (req, res, next) => {
     const baseData = manager ? input : { action: input.action };
     const { action: _action, ...cleanBaseData } = baseData;
     const data = { ...cleanBaseData, ...actionData };
+    if (!input.action) {
+      const result = await prisma.shiftTask.updateMany({ where: { id: req.params.id, startedAt: null }, data });
+      if (!result.count) return res.status(409).json({ message: "Une tâche commencée ne peut plus être modifiée" });
+      const updated = await prisma.shiftTask.findUniqueOrThrow({ where: { id: req.params.id } });
+      return res.json(updated);
+    }
     const updated = await prisma.shiftTask.update({ where: { id: req.params.id }, data });
     return res.json(updated);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+shiftsRouter.delete("/shift-tasks/:id", requireRole([Role.SUPERVISOR, Role.ADMIN]), async (req, res, next) => {
+  try {
+    const task = await prisma.shiftTask.findUnique({ where: { id: req.params.id }, select: { id: true, shiftId: true, startedAt: true } });
+    if (!task) return res.status(404).json({ message: "Tache introuvable" });
+    if (!(await isShiftManager(task.shiftId, req.user!))) return res.status(403).json({ message: "Vous ne coordonnez pas ce quart" });
+    if (task.startedAt) return res.status(409).json({ message: "Une tâche commencée ne peut plus être supprimée" });
+    const result = await prisma.shiftTask.deleteMany({ where: { id: task.id, startedAt: null } });
+    if (!result.count) return res.status(409).json({ message: "Une tâche commencée ne peut plus être supprimée" });
+    return res.status(204).send();
   } catch (error) {
     return next(error);
   }
@@ -777,7 +809,12 @@ shiftsRouter.post("/shifts/:id/plan-rounds/generate", requireRole([Role.SUPERVIS
         const assignee = pickRoundAssignee(shift.members, schedule.defaultAssigneeRole);
         if (!assignee) throw httpError(`Aucun membre disponible pour ${schedule.title}`, 409);
         const start = new Date(shift.scheduledStart.getTime() + schedule.startOffsetMinutes * 60000);
-        const end = new Date(shift.scheduledEnd.getTime() - (schedule.endOffsetMinutes || 0) * 60000);
+        const end = schedule.endOffsetMinutes
+          ? new Date(Math.min(shift.scheduledStart.getTime() + schedule.endOffsetMinutes * 60000, shift.scheduledEnd.getTime()))
+          : shift.scheduledEnd;
+        if (end < start) {
+          throw httpError(`La fin de ${schedule.title} doit être après son début`, 400);
+        }
         const stepMs = schedule.everyMinutes * 60000;
         const occurrences: Date[] = [];
         for (let current = start.getTime(); current <= end.getTime(); current += stepMs) {

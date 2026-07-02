@@ -31,6 +31,7 @@ export function ShiftPlanPanel({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [markerDraft, setMarkerDraft] = useState<MarkerDraft>(defaultMarkerDraft());
+  const [scheduleMarkerIds, setScheduleMarkerIds] = useState<string[]>([]);
   const [placeMode, setPlaceMode] = useState(false);
   const [dragMarker, setDragMarker] = useState<{ id: string; x: number; y: number } | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -41,6 +42,10 @@ export function ShiftPlanPanel({
     return plan.markers.map((marker) => (dragMarker?.id === marker.id ? { ...marker, x: dragMarker.x, y: dragMarker.y } : marker));
   }, [plan, dragMarker]);
   const markerById = useMemo(() => new Map(renderedMarkers.map((marker) => [marker.id, marker])), [renderedMarkers]);
+
+  useEffect(() => {
+    setScheduleMarkerIds([]);
+  }, [plan?.id]);
 
   useEffect(() => {
     if (!canManage) return;
@@ -160,6 +165,7 @@ export function ShiftPlanPanel({
     setError("");
     try {
       await api(`/plans/markers/${markerId}`, { method: "DELETE" });
+      setScheduleMarkerIds((current) => current.filter((id) => id !== markerId));
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Suppression impossible");
@@ -173,7 +179,7 @@ export function ShiftPlanPanel({
     if (!plan) return;
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
-    const checkpointMarkerIds = markerIdsFromForm(form);
+    const checkpointMarkerIds = scheduleMarkerIds;
     setBusy("schedule");
     setError("");
     try {
@@ -191,6 +197,7 @@ export function ShiftPlanPanel({
         })
       });
       form.reset();
+      setScheduleMarkerIds([]);
       await onRefresh();
       await generateScheduleTasks(created.id);
     } catch (err) {
@@ -359,21 +366,36 @@ export function ShiftPlanPanel({
               <label>Toutes les <input name="everyMinutes" type="number" min="1" defaultValue="30" /></label>
               <label>Début après <input name="startOffsetMinutes" type="number" min="0" defaultValue="0" /></label>
             </div>
-            <label>Fin après <input name="endOffsetMinutes" type="number" min="1" placeholder="Laisser vide pour la fin du quart" /></label>
+            <label>Fin après le début du quart <input name="endOffsetMinutes" type="number" min="1" placeholder="Laisser vide pour la fin du quart" /></label>
             <label>Assignation par défaut
               <select name="defaultAssigneeRole" defaultValue="">
                 <option value="">Aucune préférence</option>
                 {planAssigneeRoleOptions.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}
               </select>
             </label>
-            <fieldset className="marker-checkboxes">
+            <fieldset className="round-route-builder">
               <legend>Repères de la ronde</legend>
-              {plan.markers.length ? plan.markers.map((marker) => (
-                <label key={marker.id} className="check">
-                  <input type="checkbox" name="checkpointMarkerIds" value={marker.id} />
-                  {marker.label}
-                </label>
-              )) : <p className="hint">Ajoute des repères pour tracer la ronde.</p>}
+              {scheduleMarkerIds.length > 0 && (
+                <ol className="round-route-order">
+                  {scheduleMarkerIds.map((markerId) => (
+                    <li key={markerId}>
+                      <span>{markerById.get(markerId)?.label || markerId}</span>
+                      <button type="button" className="icon-button" title="Retirer de la route" onClick={() => setScheduleMarkerIds((current) => current.filter((id) => id !== markerId))}>
+                        <Trash2 size={15} />
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <div className="round-route-options">
+                {plan.markers.filter((marker) => !scheduleMarkerIds.includes(marker.id)).map((marker) => (
+                  <button key={marker.id} type="button" className="round-route-add" onClick={() => setScheduleMarkerIds((current) => [...current, marker.id])}>
+                    <Plus size={15} /> {marker.label}
+                  </button>
+                ))}
+              </div>
+              {!plan.markers.length && <p className="hint">Ajoute des repères pour tracer la ronde.</p>}
+              {plan.markers.length > 0 && !scheduleMarkerIds.length && <p className="hint">Utilise + pour construire la route dans l’ordre de passage.</p>}
             </fieldset>
             <label className="check"><input name="active" type="checkbox" defaultChecked /> Active</label>
             <p className="hint">Les tâches de ronde se créent automatiquement à l’enregistrement.</p>
@@ -431,12 +453,6 @@ export function ShiftPlanPanel({
       </section>
     </div>
   );
-}
-
-function markerIdsFromForm(form: HTMLFormElement) {
-  return Array.from(new FormData(form).getAll("checkpointMarkerIds"))
-    .map((value) => String(value))
-    .filter(Boolean);
 }
 
 function pointFromClient(stage: HTMLElement | null, clientX: number, clientY: number) {

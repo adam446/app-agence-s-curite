@@ -19,6 +19,13 @@ export type ShiftTask = {
   startedAt?: string | null;
   finishedAt?: string | null;
   planScheduleId?: string | null;
+  planSchedule?: {
+    title: string;
+    everyMinutes: number;
+    startOffsetMinutes: number;
+    endOffsetMinutes?: number | null;
+    defaultAssigneeRole?: "AGENT" | "SUPERVISOR" | null;
+  } | null;
   planCheckpointMarkerIds?: string[];
   assignedTo?: User;
   createdBy?: User;
