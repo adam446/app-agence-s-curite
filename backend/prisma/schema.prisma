@@ -1,0 +1,475 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  AGENT
+  SUPERVISOR
+  ADMIN
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum RecordStatus {
+  OPEN
+  IN_PROGRESS
+  CLOSED
+}
+
+enum PatrolStatus {
+  PLANNED
+  COMPLETED
+  ANOMALY
+}
+
+enum ShiftStatus {
+  SCHEDULED
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum ClockStatus {
+  NOT_STARTED
+  CLOCKED_IN
+  ON_BREAK
+  CLOCKED_OUT
+  COMPLETED
+}
+
+enum PunchType {
+  CLOCK_IN
+  BREAK_START
+  BREAK_END
+  CLOCK_OUT
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  BLOCKED
+}
+
+enum TaskKind {
+  POINT
+  RONDE
+}
+
+enum ReportType {
+  DAILY
+  END_SHIFT
+  SPECIAL
+}
+
+enum ComplaintStatus {
+  OPEN
+  REVIEWING
+  RESOLVED
+}
+
+enum ComplaintActionType {
+  CREATED
+  ASSIGNED
+  TAKEN
+  NOTE
+  RESOLVED
+  REOPENED
+  SUSPENDED
+}
+
+enum AvailabilityKind {
+  AVAILABLE
+  UNAVAILABLE
+}
+
+enum AvailabilityMode {
+  RECURRING
+  CUSTOM
+}
+
+enum ShiftApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ShiftMemberStatus {
+  ACTIVE
+  LEFT
+}
+
+enum ComplaintScope {
+  STANDARD
+  ADMIN_ONLY
+}
+
+model User {
+  id           String        @id @default(cuid())
+  name         String
+  email        String        @unique
+  passwordHash String?
+  role         Role          @default(AGENT)
+  isActive     Boolean       @default(true)
+  suspendedAt  DateTime?
+  suspendedUntil DateTime?
+  suspensionReason String?
+  passwordSetAt DateTime?
+  createdAt    DateTime      @default(now())
+  incidents    Incident[]
+  patrols      Patrol[]
+  accessLogs   AccessLog[]
+  observations Observation[]
+  workShifts   WorkShift[]
+  shiftMemberships ShiftMembership[] @relation("ShiftMembers")
+  managedDepartures ShiftMembership[] @relation("DepartureManager")
+  assignedTasks ShiftTask[]    @relation("AssignedTasks")
+  createdTasks  ShiftTask[]    @relation("CreatedTasks")
+  shiftReports  ShiftReport[]
+  complaints    Complaint[]       @relation("ComplaintCreator")
+  targetedComplaints Complaint[]   @relation("ComplaintTarget")
+  assignedComplaints Complaint[]   @relation("ComplaintAssignee")
+  complaintActions ComplaintAction[]
+  shiftPunches   ShiftPunch[]
+  shiftApplications ShiftApplication[]
+  passwordResetTokens PasswordResetToken[]
+  availabilitySlots Availability[]
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model WorkShift {
+  id              String        @id @default(cuid())
+  title           String
+  shiftType       String        @default("REGULAR")
+  site            String
+  zone            String
+  scheduledStart  DateTime
+  scheduledEnd    DateTime
+  actualStart     DateTime?
+  actualEnd       DateTime?
+  breakMinutes    Int           @default(0)
+  hourlyRate      Decimal       @db.Decimal(10, 2)
+  status          ShiftStatus   @default(SCHEDULED)
+  clockInEnabled  Boolean       @default(true)
+  clockStatus     ClockStatus   @default(NOT_STARTED)
+  maxAgents       Int           @default(1)
+  maxSupervisors  Int           @default(1)
+  notes           String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  agentId         String?
+  agent           User?         @relation(fields: [agentId], references: [id])
+  tasks           ShiftTask[]
+  reports         ShiftReport[]
+  punches         ShiftPunch[]
+  incidents       Incident[]
+  patrols         Patrol[]
+  accessLogs      AccessLog[]
+  observations    Observation[]
+  applications    ShiftApplication[]
+  members         ShiftMembership[]
+  planId          String?
+  plan            ShiftPlan?    @relation(fields: [planId], references: [id], onDelete: SetNull)
+}
+
+model ShiftMembership {
+  id                    String            @id @default(cuid())
+  role                  Role
+  status                ShiftMemberStatus @default(ACTIVE)
+  clockStatus           ClockStatus       @default(NOT_STARTED)
+  actualStart           DateTime?
+  actualEnd             DateTime?
+  joinedAt              DateTime          @default(now())
+  leftAt                DateTime?
+  departureReason       String?
+  departureReviewNeeded Boolean           @default(false)
+  shiftId               String
+  shift                 WorkShift         @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  userId                String
+  user                  User              @relation("ShiftMembers", fields: [userId], references: [id])
+  departedById          String?
+  departedBy            User?             @relation("DepartureManager", fields: [departedById], references: [id])
+  departureIncident     Incident?          @relation("DepartureIncident")
+
+  @@unique([shiftId, userId])
+  @@index([shiftId, role, status])
+  @@index([userId, status, clockStatus])
+}
+
+model Availability {
+  id        String           @id @default(cuid())
+  mode      AvailabilityMode @default(RECURRING)
+  date      DateTime?
+  startDate DateTime?
+  until     DateTime?
+  frequencyWeeks Int         @default(1)
+  weekdays  Int[]            @default([])
+  startTime String
+  endTime   String
+  kind      AvailabilityKind @default(AVAILABLE)
+  notes     String?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, mode])
+}
+
+model ShiftApplication {
+  id        String                @id @default(cuid())
+  status    ShiftApplicationStatus @default(PENDING)
+  note      String?
+  createdAt DateTime              @default(now())
+  updatedAt DateTime              @updatedAt
+  shiftId   String
+  shift     WorkShift             @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([shiftId, userId])
+  @@index([status, createdAt])
+}
+
+model ShiftPunch {
+  id        String     @id @default(cuid())
+  type      PunchType
+  punchedAt DateTime   @default(now())
+  shiftId   String
+  shift     WorkShift  @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User       @relation(fields: [userId], references: [id])
+
+  @@index([shiftId, punchedAt])
+  @@index([userId, punchedAt])
+}
+
+model ShiftTask {
+  id           String      @id @default(cuid())
+  title        String
+  description  String?
+  dueAt        DateTime?
+  priority     RiskLevel   @default(LOW)
+  kind         TaskKind    @default(POINT)
+  status       TaskStatus  @default(TODO)
+  acceptedAt   DateTime?
+  startedAt    DateTime?
+  finishedAt   DateTime?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  shiftId      String
+  shift        WorkShift   @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  assignedToId String
+  assignedTo   User        @relation("AssignedTasks", fields: [assignedToId], references: [id])
+  createdById  String
+  createdBy    User        @relation("CreatedTasks", fields: [createdById], references: [id])
+  planScheduleId String?
+  planSchedule   ShiftPlanRoundSchedule? @relation(fields: [planScheduleId], references: [id], onDelete: SetNull)
+  planCheckpointMarkerIds String[] @default([])
+}
+
+model ShiftPlan {
+  id         String        @id @default(cuid())
+  name       String
+  site       String
+  floor      String?
+  imageData  String
+  notes      String?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  shifts     WorkShift[]
+  markers    ShiftPlanMarker[]
+  roundSchedules ShiftPlanRoundSchedule[]
+}
+
+model ShiftPlanMarker {
+  id        String     @id @default(cuid())
+  label     String
+  kind      String     @default("POINT")
+  x         Float
+  y         Float
+  notes     String?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  planId    String
+  plan      ShiftPlan  @relation(fields: [planId], references: [id], onDelete: Cascade)
+}
+
+model ShiftPlanRoundSchedule {
+  id          String     @id @default(cuid())
+  title       String
+  description String?
+  everyMinutes Int
+  startOffsetMinutes Int @default(0)
+  endOffsetMinutes Int?
+  checkpointMarkerIds String[] @default([])
+  defaultAssigneeRole Role?
+  active      Boolean    @default(true)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  planId      String
+  plan        ShiftPlan  @relation(fields: [planId], references: [id], onDelete: Cascade)
+  shiftTasks  ShiftTask[]
+}
+
+model ShiftReport {
+  id          String     @id @default(cuid())
+  type        ReportType @default(END_SHIFT)
+  title       String
+  content     String
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  shiftId     String
+  shift       WorkShift  @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  authorId    String
+  author      User       @relation(fields: [authorId], references: [id])
+}
+
+model Complaint {
+  id          String          @id @default(cuid())
+  subject     String
+  complainant String
+  complainantContact String @default("")
+  category    String @default("AUTRE")
+  relationshipToTarget String?
+  incidentContext String?
+  immediateRisk Boolean @default(false)
+  occurredAt  DateTime @default(now())
+  location    String @default("")
+  witnesses   String?
+  desiredOutcome String @default("")
+  attachmentReference String?
+  details     String
+  riskLevel   RiskLevel       @default(MEDIUM)
+  status      ComplaintStatus @default(OPEN)
+  scope       ComplaintScope  @default(STANDARD)
+  triagedAt   DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  assignedAt  DateTime?
+  takenAt     DateTime?
+  resolvedAt  DateTime?
+  agentId     String
+  agent       User            @relation("ComplaintCreator", fields: [agentId], references: [id])
+  targetUserId String?
+  targetUser   User?           @relation("ComplaintTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
+  assignedToId String?
+  assignedTo   User?          @relation("ComplaintAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  actions      ComplaintAction[]
+
+  @@index([status, riskLevel, createdAt])
+  @@index([assignedToId])
+}
+
+model ComplaintAction {
+  id          String              @id @default(cuid())
+  type        ComplaintActionType
+  note        String?
+  createdAt   DateTime            @default(now())
+  complaintId String
+  complaint   Complaint           @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  actorId     String
+  actor       User                @relation(fields: [actorId], references: [id])
+
+  @@index([complaintId, createdAt])
+}
+
+model Incident {
+  id          String       @id @default(cuid())
+  type        String
+  description String
+  location    String
+  occurredAt  DateTime
+  riskLevel   RiskLevel
+  status      RecordStatus @default(OPEN)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  agentId     String
+  agent       User         @relation(fields: [agentId], references: [id])
+  shiftId     String?
+  shift       WorkShift?   @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  departureMembershipId String? @unique
+  departureMembership ShiftMembership? @relation("DepartureIncident", fields: [departureMembershipId], references: [id], onDelete: SetNull)
+
+  @@index([shiftId])
+}
+
+model Patrol {
+  id             String       @id @default(cuid())
+  site           String
+  zone           String
+  startedAt      DateTime
+  endedAt        DateTime?
+  checkpoints    String[]
+  anomalies      String?
+  riskLevel      RiskLevel    @default(LOW)
+  status         PatrolStatus @default(PLANNED)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  agentId        String
+  agent          User         @relation(fields: [agentId], references: [id])
+  shiftId        String?
+  shift          WorkShift?   @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+
+  @@index([shiftId])
+}
+
+model AccessLog {
+  id          String    @id @default(cuid())
+  personName  String
+  company     String?
+  reason      String
+  zone        String
+  enteredAt   DateTime
+  exitedAt    DateTime?
+  validated   Boolean   @default(false)
+  riskLevel   RiskLevel @default(LOW)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  agentId     String
+  agent       User      @relation(fields: [agentId], references: [id])
+  shiftId     String?
+  shift       WorkShift? @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+
+  @@index([shiftId])
+}
+
+model Observation {
+  id             String       @id @default(cuid())
+  category       String
+  note           String
+  location       String
+  observedAt     DateTime
+  riskLevel      RiskLevel
+  followUpNeeded Boolean      @default(false)
+  status         RecordStatus @default(OPEN)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  agentId        String
+  agent          User         @relation(fields: [agentId], references: [id])
+  shiftId        String?
+  shift          WorkShift?   @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+
+  @@index([shiftId])
+}
