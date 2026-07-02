@@ -3,7 +3,7 @@ import { AlertCircle, CheckCircle2, ClipboardList, ClipboardPen, Coffee, Eye, Fi
 import { formatDate } from "../../lib/date";
 import { clockStatusLabels, shiftStatusLabels, shiftTypeLabel } from "../../lib/constants";
 import type { User } from "../../lib/api";
-import type { Shift, ShiftApplication, ShiftEntryRecord, ShiftReport, TaskAction } from "../../lib/types";
+import type { Shift, ShiftApplication, ShiftEntryRecord, ShiftReport, ShiftTask, TaskAction } from "../../lib/types";
 import { ShiftTaskCard } from "./ShiftTaskCard";
 import { ShiftPlanPanel } from "./ShiftPlanPanel";
 import { QuickEntry, type QuickEntryTab } from "../../pages/QuickEntry";
@@ -11,7 +11,7 @@ import { QuickEntry, type QuickEntryTab } from "../../pages/QuickEntry";
 type Tab = "overview" | "entry" | "tasks" | "reports" | "punches" | "plan";
 
 export function ShiftDetail({
-  shift, user, isSupervisor, isAdmin, onClock, onTaskAction, onAssignTask, onAssignShift, onReport, onEntrySaved, onApply, onApplicationDecision, onJoin, onDepartMember
+  shift, user, isSupervisor, isAdmin, onClock, onTaskAction, onEditTask, onDeleteTask, onAssignTask, onAssignShift, onReport, onEntrySaved, onApply, onApplicationDecision, onJoin, onDepartMember
 }: {
   shift: Shift;
   user: User;
@@ -19,6 +19,8 @@ export function ShiftDetail({
   isAdmin: boolean;
   onClock: (action: "clock-in" | "break-start" | "break-end" | "clock-out" | "complete") => Promise<void>;
   onTaskAction: (taskId: string, action: TaskAction) => void;
+  onEditTask: (task: ShiftTask) => void;
+  onDeleteTask: (task: ShiftTask) => void;
   onAssignTask: () => void;
   onAssignShift: () => void;
   onReport: (event: FormEvent<HTMLFormElement>, reportId?: string) => Promise<boolean>;
@@ -168,14 +170,14 @@ export function ShiftDetail({
               <h3>Tâches</h3>
               <span className="hint">{manualTasks.length}</span>
             </div>
-            {manualTasks.length ? manualTasks.map((task) => <ShiftTaskCard key={task.id} shift={shift} task={task} onAction={onTaskAction} />) : <Empty icon={<ClipboardList />} text="Aucune tâche assignée." />}
+            {manualTasks.length ? manualTasks.map((task) => <ShiftTaskCard key={task.id} shift={shift} task={task} canManage={canManage} onAction={onTaskAction} onEdit={onEditTask} onDelete={onDeleteTask} />) : <Empty icon={<ClipboardList />} text="Aucune tâche assignée." />}
           </section>
           <section className="panel task-group-panel">
             <div className="entry-history-head">
               <h3>Rondes</h3>
               <span className="hint">{roundTasks.length}</span>
             </div>
-            {roundTasks.length ? roundTasks.map((task) => <ShiftTaskCard key={task.id} shift={shift} task={task} onAction={onTaskAction} />) : <Empty icon={<ClipboardList />} text="Aucune ronde assignée." />}
+            {roundTasks.length ? roundTasks.map((task) => <ShiftTaskCard key={task.id} shift={shift} task={task} canManage={canManage} onAction={onTaskAction} onEdit={onEditTask} onDelete={onDeleteTask} />) : <Empty icon={<ClipboardList />} text="Aucune ronde assignée." />}
           </section>
         </div>}
 

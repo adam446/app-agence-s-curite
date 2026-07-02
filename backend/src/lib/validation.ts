@@ -93,7 +93,7 @@ export const shiftSchema = z.object({
 export const shiftUpdateSchema = shiftSchema.partial();
 
 export const shiftMemberSchema = z.object({ userId: z.string().min(1) });
-export const shiftDepartureSchema = z.object({ reason: z.string().min(3) });
+export const shiftDepartureSchema = z.object({ reason: z.string().trim().min(3) });
 
 export const shiftTaskSchema = z.object({
   title: z.string().min(1),

@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { api, type User } from "../lib/api";
-import type { Shift, TaskAction } from "../lib/types";
+import type { Shift, ShiftTask, TaskAction } from "../lib/types";
 import { ShiftStats } from "../components/shifts/ShiftStats";
 import { ShiftList } from "../components/shifts/ShiftList";
 import { ShiftDetail } from "../components/shifts/ShiftDetail";
@@ -18,6 +18,7 @@ export function Shifts({ isSupervisor, isAdmin, user, onContextChange }: { isSup
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [modal, setModal] = useState<Modal>(null);
+  const [editingTask, setEditingTask] = useState<ShiftTask | null>(null);
   const [filters, setFilters] = useState<ShiftFilters>(emptyFilters);
 
   const selected = useMemo(() => shifts.find((shift) => shift.id === selectedId) || shifts[0], [selectedId, shifts]);
@@ -74,23 +75,33 @@ export function Shifts({ isSupervisor, isAdmin, user, onContextChange }: { isSup
     const data = Object.fromEntries(new FormData(form));
     const planCheckpointMarkerIds = Array.from(new FormData(form).getAll("planCheckpointMarkerIds")).filter((value): value is string => typeof value === "string");
     const planScheduleId = typeof data.planScheduleId === "string" && data.planScheduleId ? data.planScheduleId : null;
-    await api("/shift-tasks", {
-      method: "POST",
-      body: JSON.stringify({
-        shiftId: selected.id,
-        assignedToId: data.assignedToId,
-        title: data.title,
-        description: data.description || null,
-        priority: data.priority,
-        dueAt: data.dueAt || null,
-        kind: planScheduleId ? "RONDE" : "POINT",
-        planScheduleId,
-        planCheckpointMarkerIds
-      })
-    });
-    setModal(null);
-    setMessage("Tâche assignée.");
-    await load();
+    const commonData = {
+      assignedToId: data.assignedToId,
+      title: data.title,
+      description: data.description || null,
+      priority: data.priority,
+      dueAt: data.dueAt || null
+    };
+    try {
+      await api(editingTask ? `/shift-tasks/${editingTask.id}` : "/shift-tasks", {
+        method: editingTask ? "PATCH" : "POST",
+        body: JSON.stringify(editingTask ? commonData : {
+          ...commonData,
+          shiftId: selected.id,
+          kind: planScheduleId ? "RONDE" : "POINT",
+          planScheduleId,
+          planCheckpointMarkerIds
+        })
+      });
+      setModal(null);
+      setEditingTask(null);
+      setError("");
+      setMessage(editingTask ? "Tâche modifiée." : "Tâche assignée.");
+      await load();
+    } catch (err) {
+      setMessage("");
+      setError(err instanceof Error ? err.message : "Enregistrement de la tâche impossible");
+    }
   }
 
   async function saveReport(event: FormEvent<HTMLFormElement>, reportId?: string) {
@@ -162,6 +173,19 @@ export function Shifts({ isSupervisor, isAdmin, user, onContextChange }: { isSup
     }
   }
 
+  async function deleteTask(task: ShiftTask) {
+    if (!window.confirm(`Supprimer la tâche « ${task.title} »?`)) return;
+    try {
+      await api(`/shift-tasks/${task.id}`, { method: "DELETE" });
+      setError("");
+      setMessage("Tâche supprimée.");
+      await load();
+    } catch (err) {
+      setMessage("");
+      setError(err instanceof Error ? err.message : "Suppression de la tâche impossible");
+    }
+  }
+
   async function assignShift(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
@@ -184,19 +208,31 @@ export function Shifts({ isSupervisor, isAdmin, user, onContextChange }: { isSup
 
   async function departMember(membershipId: string) {
     if (!selected) return;
-    const membership = selected.members.find((member) => member.id === membershipId);
-    if (membership && !membership.actualStart) {
-      await api(`/shifts/${selected.id}/members/${membershipId}`, { method: "DELETE" });
-      setMessage("Membre retiré du quart.");
+    try {
+      const membership = selected.members.find((member) => member.id === membershipId);
+      if (membership && !membership.actualStart) {
+        await api(`/shifts/${selected.id}/members/${membershipId}`, { method: "DELETE" });
+        setError("");
+        setMessage("Membre retiré du quart.");
+        await load();
+        return;
+      }
+      const reason = window.prompt("Motif du départ supervisé (minimum 3 caractères)")?.trim();
+      if (!reason) return;
+      if (reason.length < 3) {
+        setMessage("");
+        setError("Le motif du départ doit contenir au moins 3 caractères.");
+        return;
+      }
+      await api(`/shifts/${selected.id}/members/${membershipId}/depart`, { method: "POST", body: JSON.stringify({ reason }) });
+      setError("");
+      setMessage("Départ enregistré et incident créé.");
       await load();
-      return;
+      onContextChange?.();
+    } catch (err) {
+      setMessage("");
+      setError(err instanceof Error ? err.message : "Départ impossible");
     }
-    const reason = window.prompt("Motif du départ supervisé");
-    if (!reason?.trim()) return;
-    await api(`/shifts/${selected.id}/members/${membershipId}/depart`, { method: "POST", body: JSON.stringify({ reason }) });
-    setMessage("Départ enregistré et incident créé.");
-    await load();
-    onContextChange?.();
   }
 
   return (
@@ -223,7 +259,9 @@ export function Shifts({ isSupervisor, isAdmin, user, onContextChange }: { isSup
               isAdmin={isAdmin}
               onClock={clock}
               onTaskAction={taskAction}
-              onAssignTask={() => setModal("task")}
+              onAssignTask={() => { setEditingTask(null); setModal("task"); }}
+              onEditTask={(task) => { setEditingTask(task); setModal("task"); }}
+              onDeleteTask={deleteTask}
               onAssignShift={() => setModal("assign")}
               onReport={saveReport}
               onEntrySaved={load}
@@ -240,7 +278,7 @@ export function Shifts({ isSupervisor, isAdmin, user, onContextChange }: { isSup
       {message && <p className="success">{message}</p>}
       {error && <p className="error">{error}</p>}
       {modal === "shift" && isAdmin && <ShiftModal onClose={() => setModal(null)} onSubmit={createShift} />}
-      {modal === "task" && selected && <TaskModal users={taskAssignees} selected={selected} onClose={() => setModal(null)} onSubmit={createTask} />}
+      {modal === "task" && selected && <TaskModal users={taskAssignees} selected={selected} task={editingTask} onClose={() => { setModal(null); setEditingTask(null); }} onSubmit={createTask} />}
       {modal === "assign" && selected && <ShiftAssignModal users={users.filter((candidate) => !selected.members.some((member) => member.status === "ACTIVE" && member.userId === candidate.id))} selected={selected} onClose={() => setModal(null)} onSubmit={assignShift} />}
     </div>
   );

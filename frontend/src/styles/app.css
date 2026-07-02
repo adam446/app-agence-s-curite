@@ -725,6 +725,52 @@ textarea {
   background: rgba(31, 111, 120, 0.12);
 }
 
+.round-route-builder {
+  display: grid;
+  gap: 10px;
+}
+
+.round-route-order {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 30px;
+}
+
+.round-route-order li {
+  padding-left: 4px;
+}
+
+.round-route-order li,
+.round-route-options {
+  align-items: center;
+}
+
+.round-route-order li {
+  display: list-item;
+}
+
+.round-route-order li > span {
+  display: inline-block;
+  width: calc(100% - 44px);
+}
+
+.round-route-order .icon-button {
+  vertical-align: middle;
+}
+
+.round-route-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.round-route-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .plan-meta {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
